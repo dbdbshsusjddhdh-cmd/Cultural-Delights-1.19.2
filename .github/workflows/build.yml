@@ -1,0 +1,122 @@
+name: Build 1.21.11
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: fork
+      - uses: actions/checkout@v4
+        with:
+          repository: Baisylia/Cultural-Delights-1.19.2
+          ref: 26.1-refabricated
+          path: mod
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Configure for 1.21.11
+        working-directory: mod
+        run: |
+          cat > build.gradle <<'GRADLE'
+          plugins {
+              id 'net.fabricmc.fabric-loom-remap' version "${fabric_loom_version}"
+          }
+
+          version = project.version + "-refabricated"
+          group = project.group
+          base { archivesName = "${mod_id}-${minecraft_version}" }
+
+          repositories {
+              mavenCentral()
+              maven { url = "https://api.modrinth.com/maven" }
+          }
+
+          dependencies {
+              minecraft "com.mojang:minecraft:${minecraft_version}"
+              mappings loom.officialMojangMappings()
+              modImplementation "net.fabricmc:fabric-loader:${fabric_loader_version}"
+              modImplementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
+              modImplementation "maven.modrinth:farmers-delight-refabricated:${farmers_delight_version}"
+          }
+
+          loom {
+              accessWidenerPath = file("src/main/resources/culturaldelights.classtweaker")
+          }
+
+          sourceSets { main { resources { srcDir 'src/main/generated' } } }
+
+          processResources {
+              def props = [:]
+              ['group', 'minecraft_version', 'minecraft_version_range', 'mod_name', 'mod_author',
+               'mod_id', 'license', 'description', 'neoforge_version',
+               'neoforge_loader_version_range', 'credits', 'java_version'].each {
+                  props[it] = project.property(it).toString()
+              }
+              props.version = project.version.toString()
+              inputs.properties(props)
+              filesMatching("fabric.mod.json") { expand props }
+              exclude("**/.cache/**", "**/neoforge.mods.toml", "**/accesstransformer.cfg",
+                      "**/enumextensions.json", "**/data/neoforge/**",
+                      "**/data/culturaldelights/loot_modifiers/**",
+                      "**/data/culturaldelights/neoforge/**")
+          }
+
+          java {
+              sourceCompatibility = JavaVersion.VERSION_21
+              targetCompatibility = JavaVersion.VERSION_21
+          }
+
+          tasks.withType(JavaCompile).configureEach {
+              options.encoding = 'UTF-8'
+              options.release = 21
+              options.compilerArgs += ['-Xmaxerrs', '2000']
+          }
+          GRADLE
+
+          sed -i \
+            -e 's/^java_version=.*/java_version=21/' \
+            -e 's/^minecraft_version=.*/minecraft_version=1.21.11/' \
+            -e 's/^minecraft_version_range=.*/minecraft_version_range=[1.21.11]/' \
+            -e 's/^farmers_delight_version=.*/farmers_delight_version=1.21.11-3.6.9/' \
+            -e 's/^fabric_api_version=.*/fabric_api_version=0.141.7+1.21.11/' \
+            gradle.properties
+
+          sed -i '1s/official/named/' src/main/resources/culturaldelights.classtweaker
+
+          f=src/main/resources/fabric.mod.json
+          jq '.depends.minecraft = "1.21.11"
+              | .depends.java = ">=21"
+              | del(.depends.asphodel_api)
+              | del(.entrypoints.rrv, .entrypoints.jei_mod_plugin, .entrypoints["fabric-datagen"])' "$f" > tmp.json
+          mv tmp.json "$f"
+
+          # optional integrations are left out of the first version
+          find src -type d \( -path '*integration/jei' -o -path '*integration/rrv' -o -path '*refabricated/datagen' \) -prune -exec rm -rf {} +
+
+          # fixes added later go into the port/ folder of the fork
+          if [ -d ../fork/port ]; then cp -r ../fork/port/. .; fi
+
+      - name: Build
+        working-directory: mod
+        run: |
+          set -o pipefail
+          chmod +x gradlew
+          ./gradlew build --stacktrace 2>&1 | tee build.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: result
+          path: |
+            mod/build.log
+            mod/build/libs/*.jar
+          if-no-files-found: ignore
+          
