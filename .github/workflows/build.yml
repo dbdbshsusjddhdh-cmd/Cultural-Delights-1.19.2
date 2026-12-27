@@ -17,6 +17,11 @@ jobs:
           repository: Baisylia/Cultural-Delights-1.19.2
           ref: 26.1-refabricated
           path: mod
+      - uses: actions/checkout@v4
+        with:
+          repository: cassiancc/Asphodel-API
+          ref: c7f60df373d6de36daaa18c4da5c31ec92bf6c77
+          path: asphodel
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -101,8 +106,23 @@ jobs:
           # optional integrations are left out of the first version
           find src -type d \( -path '*integration/jei' -o -path '*integration/rrv' -o -path '*refabricated/datagen' \) -prune -exec rm -rf {} +
 
-          # fixes added later go into the port/ folder of the fork
+          # registry helpers from Asphodel API (MIT), which the search found no 1.21.11 build of
+          d=src/main/java/cc/cassian/asphodel/util/deferred_registry
+          mkdir -p "$d"
+          cp ../asphodel/$d/*.java "$d"/
+          sed -i \
+            -e '/^import cc\.cassian\.asphodel\.\(references\|util\.CommonUtils\|util\.RegistryUtils\)/d' \
+            -e 's/implements Supplier<S>, Identifiable/implements Supplier<S>/' \
+            -e 's/CommonUtils\.id(/Identifier.fromNamespaceAndPath(/g' \
+            -e 's/RegistryUtils\.getValue(BuiltInRegistries\.REGISTRY, registryKey\.asphodel\$identifier())/BuiltInRegistries.REGISTRY.getValue(registryKey.identifier())/' \
+            -e 's/id\.asphodel\$identifier()/id.identifier()/' \
+            -e '/public Identifier asphodel\$identifier() {/,/}/d' \
+            "$d"/*.java
+          sed -i -z 's/\t@Override\n}/}/' "$d"/DeferredHolder.java
+
+          # fixes added later: port/ is copied over the sources, port.py edits them
           if [ -d ../fork/port ]; then cp -r ../fork/port/. .; fi
+          if [ -f ../fork/port.py ]; then python3 ../fork/port.py; fi
 
       - name: Build
         working-directory: mod
