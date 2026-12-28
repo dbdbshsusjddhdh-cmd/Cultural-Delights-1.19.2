@@ -1,7 +1,9 @@
 """Edits the 26.1 sources so that they compile for 1.21.11. Run from the mod folder."""
+import json
 import pathlib
 import re
 import shutil
+import subprocess
 
 ROOT = pathlib.Path("src/main/java/com/baisylia/culturaldelights")
 
@@ -29,6 +31,25 @@ def drop_if_block(path, mod):
             i += 1
         s = s[:start] + s[i:]
     f.write_text(s, encoding="utf-8")
+
+
+# 0. bring JEI support back (build.yml removes it before this script runs)
+JEI_DIRS = [str(p) for p in subprocess.run(
+    ["git", "ls-tree", "-r", "--name-only", "HEAD", "src"], capture_output=True, text=True, check=True
+).stdout.splitlines() if "/integration/jei/" in p]
+subprocess.run(["git", "checkout", "HEAD", "--", *JEI_DIRS], check=True)
+
+original = json.loads(subprocess.run(
+    ["git", "show", "HEAD:src/main/resources/fabric.mod.json"], capture_output=True, text=True, check=True
+).stdout.lstrip("\ufeff"))
+meta = pathlib.Path("src/main/resources/fabric.mod.json")
+current = json.loads(meta.read_text(encoding="utf-8-sig"))
+current["entrypoints"]["jei_mod_plugin"] = original["entrypoints"]["jei_mod_plugin"]
+meta.write_text(json.dumps(current, indent=2), encoding="utf-8")
+
+with open("build.gradle", "a", encoding="utf-8") as gradle:
+    # JEI 27.3.0.12 for Fabric 1.21.11, only needed to compile
+    gradle.write('\ndependencies { modCompileOnly "maven.modrinth:jei:UQ8y3qBc" }\n')
 
 
 # 1. names that differ between 26.1 and 1.21.11, applied to every file
@@ -128,5 +149,40 @@ for path in ("integration/supplementaries", "integration/moonlight"):
 # 7. callers of assemble need the registries too
 edit("block/entity/custom/VatBlockEntity.java", "recipe.assemble(wrapper)",
      "recipe.assemble(wrapper, entity.level.registryAccess())")
+
+# 8. farmer trades: 1.21.11 cannot read the villager_trade files, so register them in code
+(ROOT / "ModTrades.java").write_text("""package com.baisylia.culturaldelights;
+
+import net.fabricmc.fabric.api.object.builder.v1.trade.TradeOfferHelper;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.entity.npc.villager.VillagerProfession;
+import net.minecraft.world.entity.npc.villager.VillagerTrades;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.trading.ItemCost;
+import net.minecraft.world.item.trading.MerchantOffer;
+
+final class ModTrades {
+    static void register() {
+        TradeOfferHelper.registerVillagerOffers(VillagerProfession.FARMER, 1, trades -> {
+            trades.add(buys("cucumber", 22));
+            trades.add(buys("eggplant", 15));
+            trades.add(buys("white_eggplant", 20));
+            trades.add(buys("corn_cob", 15));
+            trades.add(buys("avocado", 20));
+        });
+    }
+
+    private static VillagerTrades.ItemListing buys(String name, int count) {
+        return (level, trader, random) -> {
+            Item item = BuiltInRegistries.ITEM.getValue(Identifier.fromNamespaceAndPath("culturaldelights", name));
+            return new MerchantOffer(new ItemCost(item, count), new ItemStack(Items.EMERALD), 10, 2, 0.02F);
+        };
+    }
+}
+""", encoding="utf-8")
+edit("CulturalDelights.java", r"(void onInitialize\(\)\s*\{)", r"\1\n        ModTrades.register();", regex=True)
 
 print("port.py done")
