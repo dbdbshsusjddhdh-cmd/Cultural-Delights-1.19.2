@@ -185,4 +185,8 @@ final class ModTrades {
 """, encoding="utf-8")
 edit("CulturalDelights.java", r"(void onInitialize\(\)\s*\{)", r"\1\n        ModTrades.register();", regex=True)
 
+# 9. JEI timer text
+for path in ("integration/jei/OvenRecipeCategory.java", "integration/jei/OvenShapedRecipeCategory.java"):
+    edit(path, "guiGraphics.text(", "guiGraphics.drawString(")
+
 print("port.py done")
