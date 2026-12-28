@@ -125,4 +125,8 @@ for path in ("block/custom/RopeBeansBlock.java", "block/custom/StickBeansBlock.j
 for path in ("integration/supplementaries", "integration/moonlight"):
     shutil.rmtree(ROOT / path, ignore_errors=True)
 
+# 7. callers of assemble need the registries too
+edit("block/entity/custom/VatBlockEntity.java", "recipe.assemble(wrapper)",
+     "recipe.assemble(wrapper, entity.level.registryAccess())")
+
 print("port.py done")
